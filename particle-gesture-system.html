@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>✦ Particle Cosmos — Gesture Control</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; overflow: hidden; font-family: 'Courier New', monospace; color: #fff; }
+  #canvas3d { position: fixed; top: 0; left: 0; width: 100%; height: 100%; }
+  #webcam { position: fixed; bottom: 20px; right: 20px; width: 180px; height: 135px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.2); transform: scaleX(-1); object-fit: cover; z-index: 10; opacity: 0.85; }
+  #overlay { position: fixed; top: 0; left: 0; width: 180px; height: 135px; bottom: 20px; right: 20px; z-index: 11; pointer-events: none; }
+  #hand-canvas { position: fixed; bottom: 20px; right: 20px; width: 180px; height: 135px; z-index: 12; pointer-events: none; border-radius: 12px; }
+  #ui { position: fixed; top: 20px; left: 20px; z-index: 20; }
+  #shape-name { font-size: 28px; font-weight: 100; letter-spacing: 8px; text-transform: uppercase; color: rgba(255,255,255,0.9); text-shadow: 0 0 20px currentColor; transition: all 0.5s; }
+  #gesture-info { font-size: 11px; letter-spacing: 3px; color: rgba(255,255,255,0.4); margin-top: 6px; }
+  #controls { position: fixed; bottom: 20px; left: 20px; z-index: 20; display: flex; gap: 8px; flex-wrap: wrap; max-width: 400px; }
+  .ctrl-btn { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.15); color: rgba(255,255,255,0.7); padding: 8px 14px; border-radius: 20px; cursor: pointer; font-family: 'Courier New', monospace; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; transition: all 0.2s; }
+  .ctrl-btn:hover, .ctrl-btn.active { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.4); color: #fff; }
+  #cam-btn { position: fixed; top: 20px; right: 20px; z-index: 20; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.15); color: rgba(255,255,255,0.7); padding: 10px 18px; border-radius: 20px; cursor: pointer; font-family: 'Courier New', monospace; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; }
+  #cam-btn:hover { background: rgba(255,255,255,0.15); color: #fff; }
+  #gesture-display { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 80px; pointer-events: none; z-index: 30; opacity: 0; transition: opacity 0.3s; }
+  #loading { position: fixed; inset: 0; background: #000; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; }
+  #loading .title { font-size: 14px; letter-spacing: 6px; color: rgba(255,255,255,0.6); }
+  #loading .bar { width: 200px; height: 1px; background: rgba(255,255,255,0.1); position: relative; overflow: hidden; }
+  #loading .bar::after { content: ''; position: absolute; left: -100%; top: 0; height: 100%; width: 100%; background: rgba(255,255,255,0.8); animation: load 1.5s ease-in-out infinite; }
+  @keyframes load { to { left: 100%; } }
+  #hint { position: fixed; top: 50%; right: 30px; transform: translateY(-50%); z-index: 20; font-size: 10px; letter-spacing: 2px; color: rgba(255,255,255,0.25); line-height: 2.2; text-align: right; }
+  #hint span { display: block; }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="title">PARTICLE COSMOS</div>
+  <div class="bar"></div>
+</div>
+
+<canvas id="canvas3d"></canvas>
+<video id="webcam" autoplay muted playsinline></video>
+<canvas id="hand-canvas"></canvas>
+
+<div id="ui">
+  <div id="shape-name">Sphere</div>
+  <div id="gesture-info">✦ GESTURE CONTROL ACTIVE</div>
+</div>
+
+<div id="cam-btn" onclick="toggleCamera()">📷 Camera</div>
+
+<div id="controls">
+  <button class="ctrl-btn active" onclick="setShape('sphere')">Sphere</button>
+  <button class="ctrl-btn" onclick="setShape('heart')">Heart</button>
+  <button class="ctrl-btn" onclick="setShape('flower')">Flower</button>
+  <button class="ctrl-btn" onclick="setShape('saturn')">Saturn</button>
+  <button class="ctrl-btn" onclick="setShape('fireworks')">Fireworks</button>
+  <button class="ctrl-btn" onclick="setShape('dna')">DNA</button>
+  <button class="ctrl-btn" onclick="setShape('galaxy')">Galaxy</button>
+  <button class="ctrl-btn" onclick="setShape('torus')">Torus</button>
+  <button class="ctrl-btn" onclick="setShape('star')">Star</button>
+  <button class="ctrl-btn" onclick="setShape('butterfly')">Butterfly</button>
+</div>
+
+<div id="hint">
+  <span>✋ OPEN HAND → EXPAND</span>
+  <span>✊ FIST → COMPRESS</span>
+  <span>👆 ONE FINGER → NEXT SHAPE</span>
+  <span>✌️ TWO FINGERS → COLOR SHIFT</span>
+  <span>🤙 PINCH → EXPLODE</span>
+  <span>↕ MOVE HAND → ROTATE</span>
+</div>
+
+<div id="gesture-display"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ─── THREE.JS SETUP ───────────────────────────────────────────
+const canvas = document.getElementById('canvas3d');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x000000);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.z = 5;
+
+// ─── PARTICLE STATE ───────────────────────────────────────────
+const PARTICLE_COUNT = 8000;
+const positions = new Float32Array(PARTICLE_COUNT * 3);
+const targets = new Float32Array(PARTICLE_COUNT * 3);
+const colors = new Float32Array(PARTICLE_COUNT * 3);
+const sizes = new Float32Array(PARTICLE_COUNT);
+const velocities = new Float32Array(PARTICLE_COUNT * 3);
+const phases = new Float32Array(PARTICLE_COUNT);
+
+for (let i = 0; i < PARTICLE_COUNT; i++) {
+  phases[i] = Math.random() * Math.PI * 2;
+  const t = i / PARTICLE_COUNT;
+  positions[i*3] = (Math.random()-0.5)*10;
+  positions[i*3+1] = (Math.random()-0.5)*10;
+  positions[i*3+2] = (Math.random()-0.5)*10;
+  sizes[i] = Math.random() * 2 + 0.5;
+}
+
+const geometry = new THREE.BufferGeometry();
+geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+const particleMaterial = new THREE.ShaderMaterial({
+  vertexShader: `
+    attribute float size;
+    attribute vec3 aColor;
+    varying vec3 vColor;
+    varying float vAlpha;
+    uniform float time;
+    uniform float scale;
+    void main() {
+      vColor = aColor;
+      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      float d = length(mvPosition.xyz);
+      vAlpha = smoothstep(30.0, 2.0, d);
+      gl_PointSize = size * scale * (300.0 / -mvPosition.z);
+      gl_Position = projectionMatrix * mvPosition;
+    }
+  `,
+  fragmentShader: `
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      vec2 uv = gl_PointCoord - vec2(0.5);
+      float d = length(uv);
+      if (d > 0.5) discard;
+      float alpha = smoothstep(0.5, 0.1, d) * vAlpha;
+      vec3 glow = vColor * (1.0 + 0.5 * smoothstep(0.4, 0.0, d));
+      gl_FragColor = vec4(glow, alpha * 0.9);
+    }
+  `,
+  uniforms: { time: { value: 0 }, scale: { value: 1.0 } },
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+});
+
+const particles = new THREE.Points(geometry, particleMaterial);
+scene.add(particles);
+
+// ─── SHAPE GENERATORS ─────────────────────────────────────────
+function genSphere(i, t, scale) {
+  const phi = Math.acos(-1 + (2*i)/PARTICLE_COUNT);
+  const theta = Math.sqrt(PARTICLE_COUNT * Math.PI) * phi;
+  const r = scale * (0.8 + 0.4*Math.sin(i*0.3));
+  return [r*Math.sin(phi)*Math.cos(theta), r*Math.cos(phi), r*Math.sin(phi)*Math.sin(theta)];
+}
+
+function genHeart(i, t, scale) {
+  const angle = (i / PARTICLE_COUNT) * Math.PI * 2;
+  const layer = Math.floor(i / 200);
+  const z = (layer / (PARTICLE_COUNT/200)) * 2 - 1;
+  const r = scale * (1 - Math.abs(z)*0.4);
+  const x = r * 16 * Math.pow(Math.sin(angle), 3) / 20;
+  const y = r * (13*Math.cos(angle) - 5*Math.cos(2*angle) - 2*Math.cos(3*angle) - Math.cos(4*angle)) / 20;
+  const jitter = 0.05;
+  return [x + (Math.random()-0.5)*jitter, y + (Math.random()-0.5)*jitter, z * scale * 0.5];
+}
+
+function genFlower(i, t, scale) {
+  const petals = 6;
+  const angle = (i / PARTICLE_COUNT) * Math.PI * 2 * petals;
+  const r = scale * Math.abs(Math.cos(angle)) * (0.3 + 0.7*(i/PARTICLE_COUNT));
+  const theta = (i / PARTICLE_COUNT) * Math.PI * 2;
+  const spiral = (i / PARTICLE_COUNT) * Math.PI * 4;
+  return [r*Math.cos(theta), r*Math.sin(theta), scale*0.3*Math.sin(spiral*2)];
+}
+
+function genSaturn(i, t, scale) {
+  const band = i % 3;
+  if (band < 2) {
+    const phi = Math.acos(-1 + (2*(i/3))/PARTICLE_COUNT*3);
+    const theta = Math.sqrt(PARTICLE_COUNT/3 * Math.PI) * phi;
+    const r = scale * 0.7;
+    return [r*Math.sin(phi)*Math.cos(theta), r*Math.cos(phi)*0.7, r*Math.sin(phi)*Math.sin(theta)];
+  } else {
+    const idx = Math.floor(i/3);
+    const angle = (idx / (PARTICLE_COUNT/3)) * Math.PI * 2;
+    const ringR = scale * (1.2 + Math.random() * 0.7);
+    const tilt = Math.PI * 0.18;
+    const x = ringR * Math.cos(angle);
+    const y = ringR * Math.sin(angle) * Math.sin(tilt) + (Math.random()-0.5)*0.05;
+    const z = ringR * Math.sin(angle) * Math.cos(tilt);
+    return [x, y, z];
+  }
+}
+
+function genFireworks(i, t, scale) {
+  const burst = Math.floor(i / 200) % 8;
+  const cx = Math.cos(burst * Math.PI/4) * scale * 0.8;
+  const cy = Math.sin(burst * Math.PI/4) * scale * 0.8 * 0.5;
+  const cz = (Math.random()-0.5)*scale*0.5;
+  const phi = Math.random() * Math.PI * 2;
+  const theta = Math.random() * Math.PI;
+  const r = Math.random() * scale * 0.6;
+  return [cx + r*Math.sin(theta)*Math.cos(phi), cy + r*Math.cos(theta), cz + r*Math.sin(theta)*Math.sin(phi)];
+}
+
+function genDNA(i, t, scale) {
+  const strand = i % 2;
+  const progress = (i / PARTICLE_COUNT);
+  const height = (progress - 0.5) * scale * 3;
+  const angle = progress * Math.PI * 8 + strand * Math.PI;
+  const r = scale * 0.6;
+  return [r*Math.cos(angle), height, r*Math.sin(angle)];
+}
+
+function genGalaxy(i, t, scale) {
+  const arms = 3;
+  const arm = i % arms;
+  const r = (i / PARTICLE_COUNT) * scale * 2.5;
+  const angle = (arm / arms) * Math.PI * 2 + r * 1.2 + (Math.random()-0.5)*0.3;
+  const x = r * Math.cos(angle) + (Math.random()-0.5)*0.1;
+  const z = r * Math.sin(angle) + (Math.random()-0.5)*0.1;
+  const y = (Math.random()-0.5) * 0.2 * (1 - r/(scale*2.5));
+  return [x, y, z];
+}
+
+function genTorus(i, t, scale) {
+  const R = scale * 1.2, r = scale * 0.4;
+  const u = (i / PARTICLE_COUNT) * Math.PI * 2;
+  const v = ((i * 7.3) % PARTICLE_COUNT / PARTICLE_COUNT) * Math.PI * 2;
+  return [(R + r*Math.cos(v))*Math.cos(u), r*Math.sin(v), (R + r*Math.cos(v))*Math.sin(u)];
+}
+
+function genStar(i, t, scale) {
+  const points = 5;
+  const outer = scale, inner = scale * 0.4;
+  const idx = i % (points * 2);
+  const angle = (idx / (points*2)) * Math.PI * 2;
+  const r = idx % 2 === 0 ? outer : inner;
+  const progress = Math.floor(i / (points*2)) / (PARTICLE_COUNT / (points*2));
+  const z = (progress - 0.5) * scale * 0.6;
+  const layer = (Math.random()-0.5)*0.1;
+  return [(r+layer)*Math.cos(angle), (r+layer)*Math.sin(angle), z];
+}
+
+function genButterfly(i, t, scale) {
+  const angle = (i / PARTICLE_COUNT) * Math.PI * 24;
+  const exp = Math.exp(Math.cos(angle)) - 2*Math.cos(4*angle) - Math.pow(Math.sin(angle/12), 5);
+  const r = scale * exp * 0.4;
+  return [r*Math.sin(angle), r*Math.cos(angle)*0.6, (Math.random()-0.5)*scale*0.2];
+}
+
+const shapes = { sphere:genSphere, heart:genHeart, flower:genFlower, saturn:genSaturn, fireworks:genFireworks, dna:genDNA, galaxy:genGalaxy, torus:genTorus, star:genStar, butterfly:genButterfly };
+const shapeNames = Object.keys(shapes);
+let currentShape = 'sphere';
+let currentScale = 1.5;
+
+// ─── COLOR PALETTES ───────────────────────────────────────────
+const palettes = [
+  [[0.3,0.5,1.0],[0.6,0.2,1.0],[1.0,0.3,0.7]],   // cosmic purple
+  [[1.0,0.4,0.1],[1.0,0.8,0.2],[1.0,0.2,0.4]],   // fire
+  [[0.0,1.0,0.7],[0.0,0.7,1.0],[0.4,0.9,0.5]],   // ocean
+  [[1.0,0.8,0.9],[0.9,0.5,0.8],[0.7,0.3,0.9]],   // rose
+  [[1.0,1.0,0.8],[1.0,0.9,0.4],[0.9,0.6,0.1]],   // gold
+  [[0.5,1.0,1.0],[0.2,0.8,1.0],[0.6,0.4,1.0]],   // ice
+];
+let paletteIndex = 0;
+
+function lerpColor(a, b, t) { return [a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1]), a[2]+t*(b[2]-a[2])]; }
+
+function applyColors(pal) {
+  const [c1, c2, c3] = pal;
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const t = (i / PARTICLE_COUNT) + Math.sin(phases[i]) * 0.2;
+    const col = t < 0.5 ? lerpColor(c1, c2, t*2) : lerpColor(c2, c3, (t-0.5)*2);
+    colors[i*3] = col[0]; colors[i*3+1] = col[1]; colors[i*3+2] = col[2];
+  }
+  geometry.attributes.aColor.needsUpdate = true;
+}
+
+function buildTargets(shapeName, scale) {
+  const gen = shapes[shapeName];
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const [x,y,z] = gen(i, i/PARTICLE_COUNT, scale);
+    targets[i*3] = x; targets[i*3+1] = y; targets[i*3+2] = z;
+  }
+}
+
+function setShape(name) {
+  currentShape = name;
+  buildTargets(name, currentScale);
+  document.getElementById('shape-name').textContent = name.toUpperCase();
+  document.querySelectorAll('.ctrl-btn').forEach(b => b.classList.toggle('active', b.textContent.toLowerCase() === name.toLowerCase()));
+}
+
+// ─── EXPLODE ──────────────────────────────────────────────────
+let exploding = false;
+function explode() {
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    velocities[i*3]   = (Math.random()-0.5)*0.3;
+    velocities[i*3+1] = (Math.random()-0.5)*0.3 + 0.1;
+    velocities[i*3+2] = (Math.random()-0.5)*0.3;
+  }
+  exploding = true;
+  setTimeout(() => { exploding = false; buildTargets(currentShape, currentScale); }, 1500);
+}
+
+// ─── GESTURE STATE ────────────────────────────────────────────
+let gestureScale = 1.0;
+let rotationX = 0, rotationY = 0;
+let targetRotX = 0, targetRotY = 0;
+let lastGesture = '';
+let colorShiftActive = false;
+
+function showGestureEmoji(emoji) {
+  const el = document.getElementById('gesture-display');
+  el.textContent = emoji;
+  el.style.opacity = 1;
+  setTimeout(() => el.style.opacity = 0, 800);
+}
+
+// ─── MEDIAPIPE HANDS ──────────────────────────────────────────
+let cameraEnabled = false;
+let handsModel = null;
+let handCanvasCtx = null;
+
+async function loadMediaPipe() {
+  return new Promise(resolve => {
+    const script1 = document.createElement('script');
+    script1.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js';
+    script1.crossOrigin = 'anonymous';
+    document.head.appendChild(script1);
+    const script2 = document.createElement('script');
+    script2.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js';
+    script2.crossOrigin = 'anonymous';
+    document.head.appendChild(script2);
+    const script3 = document.createElement('script');
+    script3.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js';
+    script3.crossOrigin = 'anonymous';
+    script3.onload = resolve;
+    document.head.appendChild(script3);
+  });
+}
+
+async function toggleCamera() {
+  if (cameraEnabled) {
+    cameraEnabled = false;
+    document.getElementById('webcam').style.display = 'none';
+    document.getElementById('hand-canvas').style.display = 'none';
+    document.getElementById('cam-btn').textContent = '📷 Camera';
+    return;
+  }
+  document.getElementById('cam-btn').textContent = '⏳ Loading...';
+  try {
+    await loadMediaPipe();
+    const videoEl = document.getElementById('webcam');
+    const handCv = document.getElementById('hand-canvas');
+    handCanvasCtx = handCv.getContext('2d');
+    handCv.width = 180; handCv.height = 135;
+    videoEl.style.display = 'block';
+    handCv.style.display = 'block';
+
+    handsModel = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+    handsModel.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.5 });
+    handsModel.onResults(onHandResults);
+
+    const cam = new Camera(videoEl, {
+      onFrame: async () => { await handsModel.send({ image: videoEl }); },
+      width: 320, height: 240
+    });
+    cam.start();
+    cameraEnabled = true;
+    document.getElementById('cam-btn').textContent = '🔴 Camera On';
+  } catch(e) {
+    document.getElementById('cam-btn').textContent = '❌ Error';
+    console.error(e);
+    setTimeout(() => document.getElementById('cam-btn').textContent = '📷 Camera', 2000);
+  }
+}
+
+let lastShapeSwitch = 0;
+let lastColorSwitch = 0;
+let lastExplode = 0;
+
+function onHandResults(results) {
+  const cv = document.getElementById('hand-canvas');
+  const ctx = handCanvasCtx;
+  ctx.clearRect(0, 0, 180, 135);
+  ctx.save();
+  ctx.scale(-1, 1);
+  ctx.translate(-180, 0);
+  if (results.multiHandLandmarks?.length > 0) {
+    const lm = results.multiHandLandmarks[0];
+    // Draw skeleton
+    ctx.strokeStyle = 'rgba(100,200,255,0.7)';
+    ctx.lineWidth = 1.5;
+    const connections = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+    connections.forEach(([a,b]) => {
+      ctx.beginPath();
+      ctx.moveTo(lm[a].x*180, lm[a].y*135);
+      ctx.lineTo(lm[b].x*180, lm[b].y*135);
+      ctx.stroke();
+    });
+    lm.forEach(pt => {
+      ctx.beginPath();
+      ctx.arc(pt.x*180, pt.y*135, 2.5, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(180,230,255,0.9)';
+      ctx.fill();
+    });
+
+    // Gesture detection
+    const wrist = lm[0];
+    const palmX = 1 - wrist.x;  // mirrored
+    const palmY = wrist.y;
+
+    // Map palm to rotation
+    targetRotY = (palmX - 0.5) * Math.PI * 1.5;
+    targetRotX = (palmY - 0.5) * Math.PI * 0.8;
+
+    // Finger states
+    const isOpen = (finger) => {
+      const tips = [8,12,16,20];
+      const mids = [6,10,14,18];
+      return lm[tips[finger]].y < lm[mids[finger]].y;
+    };
+    const thumb = lm[4].x < lm[3].x; // rough thumb open
+    const f0 = isOpen(0); // index
+    const f1 = isOpen(1); // middle
+    const f2 = isOpen(2); // ring
+    const f3 = isOpen(3); // pinky
+
+    const openCount = [f0,f1,f2,f3].filter(Boolean).length;
+
+    // Pinch distance (thumb to index)
+    const pinchDist = Math.hypot(lm[4].x-lm[8].x, lm[4].y-lm[8].y);
+    const isPinching = pinchDist < 0.05;
+
+    const now = Date.now();
+
+    if (isPinching && now - lastExplode > 2000) {
+      lastExplode = now;
+      explode();
+      showGestureEmoji('💥');
+    } else if (openCount === 4) {
+      // Open hand: expand
+      currentScale = Math.min(3.0, currentScale + 0.02);
+      buildTargets(currentShape, currentScale);
+      gestureScale = 1.0 + (currentScale - 1.5) * 0.2;
+      if (lastGesture !== 'open') { showGestureEmoji('✋'); lastGesture = 'open'; }
+    } else if (openCount === 0) {
+      // Fist: compress
+      currentScale = Math.max(0.5, currentScale - 0.02);
+      buildTargets(currentShape, currentScale);
+      if (lastGesture !== 'fist') { showGestureEmoji('✊'); lastGesture = 'fist'; }
+    } else if (openCount === 1 && f0 && !f1 && now - lastShapeSwitch > 1000) {
+      // Index only: next shape
+      lastShapeSwitch = now;
+      const idx = (shapeNames.indexOf(currentShape) + 1) % shapeNames.length;
+      setShape(shapeNames[idx]);
+      showGestureEmoji('👆');
+      lastGesture = 'point';
+    } else if (openCount === 2 && f0 && f1 && now - lastColorSwitch > 800) {
+      // Peace: color shift
+      lastColorSwitch = now;
+      paletteIndex = (paletteIndex + 1) % palettes.length;
+      applyColors(palettes[paletteIndex]);
+      showGestureEmoji('✌️');
+      lastGesture = 'peace';
+    } else {
+      lastGesture = '';
+    }
+  }
+  ctx.restore();
+}
+
+// ─── ANIMATION LOOP ───────────────────────────────────────────
+let time = 0;
+let colorTime = 0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  time += 0.01;
+  colorTime += 0.003;
+
+  // Smooth rotation
+  rotationX += (targetRotX - rotationX) * 0.05;
+  rotationY += (targetRotY - rotationY) * 0.05;
+  particles.rotation.x = rotationX;
+  particles.rotation.y = rotationY + time * 0.1;
+
+  particleMaterial.uniforms.time.value = time;
+
+  // Animate particles toward targets
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const idx = i * 3;
+    if (exploding) {
+      positions[idx]   += velocities[idx]   * (1 - time % 1);
+      positions[idx+1] += velocities[idx+1] * (1 - time % 1);
+      positions[idx+2] += velocities[idx+2] * (1 - time % 1);
+      velocities[idx+1] -= 0.003;
+    } else {
+      const speed = 0.04;
+      const wobble = Math.sin(time * 1.5 + phases[i]) * 0.008;
+      positions[idx]   += (targets[idx]   - positions[idx])   * speed + wobble;
+      positions[idx+1] += (targets[idx+1] - positions[idx+1]) * speed + wobble;
+      positions[idx+2] += (targets[idx+2] - positions[idx+2]) * speed + wobble;
+    }
+  }
+  pos.needsUpdate = true;
+
+  // Pulsing size
+  const sizeAttr = geometry.attributes.size;
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    sizeAttr.array[i] = (0.8 + 0.5*Math.sin(time*2 + phases[i])) * (exploding ? 1.5 : 1.0);
+  }
+  sizeAttr.needsUpdate = true;
+
+  // Ambient color animation
+  if (!cameraEnabled || colorTime % 1 < 0.01) {
+    const shimmer = Math.sin(colorTime) * 0.5 + 0.5;
+    const palA = palettes[paletteIndex];
+    const palB = palettes[(paletteIndex + 1) % palettes.length];
+    const blended = palA.map((c, i) => lerpColor(c, palB[i], shimmer * 0.15));
+    applyColors(blended);
+  }
+
+  renderer.render(scene, camera);
+}
+
+// ─── INIT ─────────────────────────────────────────────────────
+buildTargets('sphere', currentScale);
+applyColors(palettes[0]);
+animate();
+
+// Hide loading
+setTimeout(() => {
+  document.getElementById('loading').style.transition = 'opacity 0.8s';
+  document.getElementById('loading').style.opacity = 0;
+  setTimeout(() => document.getElementById('loading').remove(), 800);
+}, 600);
+
+// Resize
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Mouse fallback for rotation
+let mouseDown = false, lastMX = 0, lastMY = 0;
+window.addEventListener('mousedown', e => { mouseDown = true; lastMX = e.clientX; lastMY = e.clientY; });
+window.addEventListener('mouseup', () => mouseDown = false);
+window.addEventListener('mousemove', e => {
+  if (!mouseDown) return;
+  targetRotY += (e.clientX - lastMX) * 0.005;
+  targetRotX += (e.clientY - lastMY) * 0.005;
+  lastMX = e.clientX; lastMY = e.clientY;
+});
+
+// Touch
+window.addEventListener('touchstart', e => { lastMX = e.touches[0].clientX; lastMY = e.touches[0].clientY; });
+window.addEventListener('touchmove', e => {
+  targetRotY += (e.touches[0].clientX - lastMX) * 0.007;
+  targetRotX += (e.touches[0].clientY - lastMY) * 0.007;
+  lastMX = e.touches[0].clientX; lastMY = e.touches[0].clientY;
+});
+
+// Scroll to scale
+window.addEventListener('wheel', e => {
+  currentScale = Math.max(0.5, Math.min(3, currentScale - e.deltaY * 0.001));
+  buildTargets(currentShape, currentScale);
+});
+</script>
+</body>
+</html>
